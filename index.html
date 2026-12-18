@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mi Tienda POS</title>
+<meta name="claude:search" content="Punto de venta (POS) para tiendas de abarrotes que funciona en el navegador del celular. Escanea códigos de barras con la cámara o con una foto, agrega productos sin código a mano, calcula el total y el cambio en quetzales y lleva el control de cajas y cajeros. Tiene inventario con precios, existencias y unidades, y reportes de cada turno de caja.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sofia+Sans+Condensed:wght@800&family=Instrument+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* ===== Colores y estilos generales (modo claro y oscuro) ===== */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#120d0b);--ink:light-dark(#111,#f4efec);--soft:light-dark(#f3f1ef,#1f1815);--line:light-dark(#ddd6d1,#3a2e29);--acc:light-dark(#ff4a1c,#ff6a41);--ok:light-dark(#11795a,#3ccf9a);--mut:light-dark(#5d5550,#b3a8a2)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Instrument Sans",system-ui,sans-serif;overflow-x:clip}
+h1,h2,.big{font-family:"Sofia Sans Condensed",system-ui,sans-serif;font-weight:800;line-height:1.05;margin:0}
+button,input,select{font:inherit;font-size:16px;min-height:44px;border-radius:10px}
+input,select{border:1.5px solid var(--line);background:var(--bg);color:var(--ink);padding:8px 12px;width:100%}
+button{border:0;padding:8px 16px;cursor:pointer;background:var(--soft);color:var(--ink);font-weight:600}
+button.pri{background:var(--acc);color:#fff}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<!-- ===== ENCABEZADO ===== -->
+<style>
+header{background:var(--acc);color:#fff;padding:14px 16px}
+header .in{max-width:1100px;margin:auto;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between}
+header h1{font-size:34px}
+#quien{font-size:15px}
+#quien button{background:#fff2;color:#fff;min-height:36px;padding:4px 12px;margin-left:8px}
+nav{max-width:1100px;margin:auto;display:flex;gap:6px;padding:10px 16px 0;flex-wrap:wrap}
+nav button[aria-selected=true]{background:var(--ink);color:var(--bg)}
+main{max-width:1100px;margin:auto;padding:16px}
+.muestra{font-size:13px;color:var(--mut)}
+</style>
+<header><div class="in"><h1>Mi Tienda POS</h1><div id="quien"></div></div></header>
+<nav id="tabs" hidden>
+  <button data-tab="vender" aria-selected="true">Vender</button>
+  <button data-tab="productos">Productos</button>
+  <button data-tab="cajas">Cajas y reportes</button>
+</nav>
+
+<main>
+
+<!-- ===== PANTALLA DE INGRESO ===== -->
+<style>
+.card{background:var(--soft);border-radius:14px;padding:16px}
+.login{max-width:420px;margin:24px auto;display:grid;gap:12px}
+label{display:grid;gap:4px;font-weight:600;font-size:15px}
+</style>
+<section id="v-login" class="card login">
+  <h2 style="font-size:30px">Ingresar a caja</h2>
+  <label>Usuario <select id="usuario"></select></label>
+  <label>PIN <input id="pin" type="password" inputmode="numeric" autocomplete="off"></label>
+  <button class="pri" id="entrar">Entrar</button>
+  <p class="muestra">Usuarios de ejemplo: Administrador (PIN 1234) y María, cajera (PIN 1111).</p>
+</section>
+
+<!-- ===== PANTALLA DE VENTA ===== -->
+<style>
+.grid2{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:860px){.grid2{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)}}
+.fila{display:flex;gap:8px;flex-wrap:wrap}.fila>*{flex:1 1 140px}
+#lector{width:100%;border-radius:12px;overflow:hidden;margin-top:10px}
+#resultados button{display:flex;justify-content:space-between;width:100%;margin-top:6px;background:var(--bg);border:1.5px solid var(--line);text-align:left}
+table{width:100%;border-collapse:collapse}th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+td.n,th.n{text-align:right;white-space:nowrap}
+.qty{display:flex;gap:4px;align-items:center}.qty button{min-height:36px;width:36px;padding:0}
+.total{display:flex;justify-content:space-between;align-items:baseline;margin:12px 0}
+.total .big{font-size:48px;color:var(--acc)}
+#cambio{font-size:40px;color:var(--ok)}
+#desglose{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+#desglose span{background:var(--bg);border:1.5px solid var(--line);border-radius:8px;padding:4px 8px;font-size:14px}
+.aviso{background:var(--bg);border-left:4px solid var(--acc);padding:10px 12px;margin-top:10px;font-size:15px}
+</style>
+<section id="v-vender" hidden>
+  <!-- Si no hay caja abierta se muestra esto -->
+  <div id="abrir-caja" class="card login" hidden>
+    <h2 style="font-size:30px">Abrir caja</h2>
+    <label>Fondo inicial en efectivo (Q) <input id="fondo" type="number" min="0" step="0.01" inputmode="decimal" value="200"></label>
+    <button class="pri" id="btn-abrir">Abrir caja</button>
+  </div>
+
+  <div id="venta" class="grid2" hidden>
+    <div class="card">
+      <h2 style="font-size:28px">Agregar productos</h2>
+      <div class="fila" style="margin-top:10px">
+        <button class="pri" id="btn-camara">Escanear con cámara</button>
+        <button id="btn-foto">Tomar foto del código</button>
+        <input id="foto" type="file" accept="image/*" capture="environment" hidden>
+      </div>
+      <div id="lector"></div>
+      <div id="lector-oculto" hidden></div>
+      <div id="msg-camara"></div>
+      <label style="margin-top:14px">Código o nombre (para productos sin código)
+        <input id="buscar" placeholder="Ej: 7401005 o azúcar" autocomplete="off">
+      </label>
+      <div id="resultados"></div>
+    </div>
+
+    <div class="card">
+      <h2 style="font-size:28px">Venta actual</h2>
+      <div class="scroll"><table><thead><tr><th>Producto</th><th>Cant.</th><th class="n">Subtotal</th></tr></thead><tbody id="carrito"></tbody></table></div>
+      <div class="total"><span>Total</span><span class="big" id="total">Q 0.00</span></div>
+      <label>Efectivo recibido (Q) <input id="recibido" type="number" min="0" step="0.01" inputmode="decimal"></label>
+      <div class="total"><span>Cambio</span><span class="big" id="cambio">Q 0.00</span></div>
+      <div id="desglose"></div>
+      <div class="fila" style="margin-top:12px">
+        <button id="btn-vaciar">Vaciar</button>
+        <button class="pri" id="btn-cobrar">Cobrar</button>
+      </div>
+      <hr style="border:0;border-top:1px solid var(--line);margin:18px 0">
+      <button id="btn-cerrar" style="width:100%">Cerrar caja</button>
+      <div id="cierre"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== PANTALLA DE PRODUCTOS ===== -->
+<section id="v-productos" hidden>
+  <div class="grid2">
+    <div class="card">
+      <h2 style="font-size:28px" id="titulo-form">Nuevo producto</h2>
+      <div style="display:grid;gap:10px;margin-top:10px">
+        <label>Código de barras (déjalo vacío si no tiene) <input id="p-codigo" inputmode="numeric"></label>
+        <label>Descripción <input id="p-nombre"></label>
+        <div class="fila">
+          <label>Precio (Q) <input id="p-precio" type="number" min="0" step="0.01" inputmode="decimal"></label>
+          <label>Existencias <input id="p-stock" type="number" min="0" step="0.01" inputmode="decimal"></label>
+        </div>
+        <label>Unidad de venta
+          <select id="p-unidad"><option>unidad</option><option>libra</option><option>docena</option><option>paquete</option><option>litro</option></select>
+        </label>
+        <div class="fila"><button id="p-cancelar">Limpiar</button><button class="pri" id="p-guardar">Guardar producto</button></div>
+        <p class="muestra" id="p-permiso"></p>
+      </div>
+    </div>
+    <div class="card">
+      <h2 style="font-size:28px">Inventario</h2>
+      <input id="p-buscar" placeholder="Buscar en inventario" style="margin:10px 0">
+      <div class="scroll"><table><thead><tr><th>Producto</th><th class="n">Precio</th><th class="n">Disp.</th><th></th></tr></thead><tbody id="lista-prod"></tbody></table></div>
+      <p class="muestra">Los productos iniciales son de ejemplo.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ===== PANTALLA DE CAJAS ===== -->
+<style>
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:16px}
+.kpis div{background:var(--soft);border-radius:12px;padding:12px}.kpis b{display:block;font-family:"Sofia Sans Condensed";font-size:34px}
+</style>
+<section id="v-cajas" hidden>
+  <div class="kpis" id="kpis"></div>
+  <div class="card">
+    <h2 style="font-size:28px">Turnos de caja</h2>
+    <div class="scroll"><table><thead><tr><th>Cajero</th><th>Apertura</th><th>Cierre</th><th class="n">Fondo</th><th class="n">Ventas</th><th class="n">Vendido</th><th class="n">Diferencia</th></tr></thead><tbody id="lista-cajas"></tbody></table></div>
+  </div>
+  <div class="card" style="margin-top:16px">
+    <h2 style="font-size:28px">Últimas ventas</h2>
+    <div class="scroll"><table><thead><tr><th>Hora</th><th>Cajero</th><th>Productos</th><th class="n">Total</th></tr></thead><tbody id="lista-ventas"></tbody></table></div>
+  </div>
+  <div class="card" style="margin-top:16px">
+    <h2 style="font-size:24px">Respaldo de datos</h2>
+    <p style="font-size:15px">Los datos se guardan solo en este navegador. Copia el respaldo para no perderlos.</p>
+    <button id="btn-respaldo">Copiar respaldo</button>
+  </div>
+</section>
+</main>
+
+<!-- Mensajes cortos que aparecen abajo -->
+<style>#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;opacity:0;pointer-events:none;transition:opacity .2s;max-width:90vw}#toast.on{opacity:1}</style>
+<div id="toast" role="status"></div>
+
+<!-- Librería para leer códigos de barras con la cámara -->
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+
+<script>
+{
+/* =========================================================
+   1. DATOS
+   Todo se guarda en "db" y se respalda en el navegador
+   (localStorage). En la versión final esto irá a una base
+   de datos en un servidor.
+   ========================================================= */
+const CLAVE = 'pos_tienda_v1';
+const $ = id => document.getElementById(id);
+const Q = n => 'Q ' + Number(n || 0).toFixed(2);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const hora = t => new Date(t).toLocaleString('es-GT', {dateStyle:'short', timeStyle:'short'});
+
+const inicial = {
+  usuarios: [
+    {id: 1, nombre: 'Administrador', pin: '1234', rol: 'admin'},
+    {id: 2, nombre: 'María', pin: '1111', rol: 'cajero'}
+  ],
+  productos: [
+    {id: 1, codigo: '7401005900011', nombre: 'Arroz 1 lb', precio: 6.50, stock: 40, unidad: 'unidad'},
+    {id: 2, codigo: '7501055300075', nombre: 'Coca-Cola 600 ml', precio: 8.00, stock: 24, unidad: 'unidad'},
+    {id: 3, codigo: '7401000303211', nombre: 'Frijol negro 1 lb', precio: 9.00, stock: 30, unidad: 'unidad'},
+    {id: 4, codigo: '', nombre: 'Azúcar a granel', precio: 5.00, stock: 50, unidad: 'libra'},
+    {id: 5, codigo: '', nombre: 'Pan francés', precio: 1.00, stock: 120, unidad: 'unidad'},
+    {id: 6, codigo: '', nombre: 'Huevos', precio: 18.00, stock: 15, unidad: 'docena'}
+  ],
+  cajas: [],   // turnos: {id, usuarioId, apertura, cierre, fondo, contado}
+  ventas: []   // {id, cajaId, usuarioId, fecha, items:[{id,nombre,precio,cant}], total, recibido}
+};
+
+let db;
+try { db = JSON.parse(localStorage.getItem(CLAVE)) || structuredClone(inicial); }
+catch { db = structuredClone(inicial); }
+const guardar = () => { try { localStorage.setItem(CLAVE, JSON.stringify(db)); } catch {} };
+
+let usuario = null;   // quién está en caja
+let carrito = [];     // productos de la venta actual
+let editando = null;  // id del producto que se edita
+let escaner = null;   // lector de la cámara
+
+const toast = t => { const e = $('toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 2200); };
+const cajaAbierta = () => db.cajas.find(c => c.usuarioId === usuario?.id && !c.cierre);
+const nombreDe = id => db.usuarios.find(u => u.id === id)?.nombre || '—';
+
+/* =========================================================
+   2. INGRESO (login con PIN)
+   ========================================================= */
+$('usuario').innerHTML = db.usuarios.map(u => `<option value="${u.id}">${esc(u.nombre)}</option>`).join('');
+$('entrar').onclick = () => {
+  const u = db.usuarios.find(x => x.id == $('usuario').value);
+  if (!u || u.pin !== $('pin').value) return toast('PIN incorrecto');
+  usuario = u; $('pin').value = '';
+  $('quien').innerHTML = `${esc(u.nombre)} · ${u.rol === 'admin' ? 'Administrador' : 'Cajero'} <button id="salir">Salir</button>`;
+  $('salir').onclick = () => { detenerCamara(); usuario = null; $('quien').innerHTML = ''; mostrar('login'); };
+  mostrar('vender');
+};
+
+/* =========================================================
+   3. NAVEGACIÓN ENTRE PANTALLAS
+   ========================================================= */
+function mostrar(v) {
+  for (const s of ['login','vender','productos','cajas']) $('v-' + s).hidden = s !== v;
+  $('tabs').hidden = v === 'login';
+  document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === v));
+  if (v !== 'vender') detenerCamara();
+  if (v === 'vender') pintarVenta();
+  if (v === 'productos') pintarProductos();
+  if (v === 'cajas') pintarCajas();
+}
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => mostrar(b.dataset.tab));
+
+/* =========================================================
+   4. ABRIR Y CERRAR CAJA
+   ========================================================= */
+$('btn-abrir').onclick = () => {
+  db.cajas.push({id: Date.now(), usuarioId: usuario.id, apertura: Date.now(), cierre: null, fondo: +$('fondo').value || 0, contado: null});
+  guardar(); toast('Caja abierta'); pintarVenta();
+};
+
+$('btn-cerrar').onclick = () => {
+  const c = cajaAbierta();
+  const vendido = db.ventas.filter(v => v.cajaId === c.id).reduce((s, v) => s + v.total, 0);
+  $('cierre').innerHTML = `
+    <div class="aviso">Fondo ${Q(c.fondo)} + ventas ${Q(vendido)} = <b>esperado ${Q(c.fondo + vendido)}</b></div>
+    <label style="margin-top:10px">Efectivo contado en caja (Q) <input id="contado" type="number" step="0.01" inputmode="decimal"></label>
+    <button class="pri" id="confirmar-cierre" style="width:100%;margin-top:8px">Confirmar cierre</button>`;
+  $('confirmar-cierre').onclick = () => {
+    c.contado = +$('contado').value || 0; c.cierre = Date.now(); guardar();
+    const dif = c.contado - (c.fondo + vendido);
+    $('cierre').innerHTML = `<div class="aviso">Caja cerrada. Diferencia: <b>${Q(dif)}</b> ${dif === 0 ? '(cuadra)' : dif > 0 ? '(sobra)' : '(falta)'}</div>`;
+    carrito = []; setTimeout(pintarVenta, 2500);
+  };
+};
+
+/* =========================================================
+   5. ESCÁNER: cámara en vivo o foto del código
+   ========================================================= */
+$('btn-camara').onclick = async () => {
+  if (escaner) return detenerCamara();
+  if (!window.Html5Qrcode) return toast('La librería del escáner no cargó');
+  escaner = new Html5Qrcode('lector');
+  try {
+    await escaner.start({facingMode: 'environment'}, {fps: 10, qrbox: {width: 260, height: 120}},
+      codigo => { agregarPorCodigo(codigo); detenerCamara(); });
+    $('btn-camara').textContent = 'Detener cámara';
+    $('msg-camara').innerHTML = '';
+  } catch (e) {
+    escaner = null;
+    $('msg-camara').innerHTML = '<div class="aviso">La cámara en vivo no está disponible aquí (pasa en la vista previa o sin HTTPS). Usa “Tomar foto del código”.</div>';
+  }
+};
+function detenerCamara() {
+  if (escaner) { escaner.stop().catch(() => {}).finally(() => escaner?.clear()); escaner = null; }
+  $('btn-camara').textContent = 'Escanear con cámara';
+}
+
+$('btn-foto').onclick = () => $('foto').click();
+$('foto').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  if (!window.Html5Qrcode) return toast('La librería del escáner no cargó');
+  try { agregarPorCodigo(await new Html5Qrcode('lector-oculto').scanFile(f, false)); }
+  catch { toast('No se pudo leer el código. Intenta con más luz y más cerca.'); }
+  e.target.value = '';
+};
+
+/* =========================================================
+   6. VENTA: buscar, carrito, total y cambio
+   ========================================================= */
+function agregarPorCodigo(codigo) {
+  const p = db.productos.find(x => x.codigo && x.codigo === String(codigo).trim());
+  if (p) return agregar(p);
+  // Si no existe, el admin puede crearlo con ese código
+  $('resultados').innerHTML = `<div class="aviso">El código ${esc(codigo)} no está registrado.
+    ${usuario.rol === 'admin' ? '<button id="crear-desde" style="margin-top:6px">Registrarlo ahora</button>' : 'Pide al administrador que lo registre.'}</div>`;
+  $('crear-desde')?.addEventListener('click', () => { mostrar('productos'); limpiarForm(); $('p-codigo').value = codigo; $('p-nombre').focus(); });
+}
+
+function agregar(p) {
+  if (p.stock <= 0) return toast(`${p.nombre}: sin existencias`);
+  const it = carrito.find(i => i.id === p.id);
+  if (it) { if (it.cant + 1 > p.stock) return toast('No hay más existencias'); it.cant++; }
+  else carrito.push({id: p.id, nombre: p.nombre, precio: p.precio, unidad: p.unidad, cant: 1});
+  toast(`+ ${p.nombre}`); $('buscar').value = ''; $('resultados').innerHTML = ''; pintarCarrito();
+}
+
+$('buscar').oninput = () => {
+  const t = $('buscar').value.trim().toLowerCase();
+  if (!t) return $('resultados').innerHTML = '';
+  const r = db.productos.filter(p => p.nombre.toLowerCase().includes(t) || p.codigo.includes(t)).slice(0, 8);
+  $('resultados').innerHTML = r.length ? r.map(p => `<button data-id="${p.id}"><span>${esc(p.nombre)}<br><small>${esc(p.stock)} ${esc(p.unidad)} disponibles</small></span><b>${Q(p.precio)}</b></button>`).join('') : '<p class="muestra">Sin resultados</p>';
+};
+$('buscar').onkeydown = e => { if (e.key === 'Enter') { const t = $('buscar').value.trim(); if (/^\d{6,}$/.test(t)) agregarPorCodigo(t); else $('resultados').querySelector('button')?.click(); } };
+$('resultados').onclick = e => { const b = e.target.closest('button[data-id]'); if (b) agregar(db.productos.find(p => p.id == b.dataset.id)); };
+
+function pintarCarrito() {
+  $('carrito').innerHTML = carrito.map((i, n) => `<tr>
+    <td>${esc(i.nombre)}<br><small>${Q(i.precio)} / ${esc(i.unidad)}</small></td>
+    <td><div class="qty"><button data-n="${n}" data-d="-1" aria-label="Menos">−</button>
+      <input data-n="${n}" type="number" step="${i.unidad === 'libra' ? '0.25' : '1'}" min="0" value="${i.cant}" style="width:64px;min-height:36px;padding:4px">
+      <button data-n="${n}" data-d="1" aria-label="Más">+</button></div></td>
+    <td class="n">${Q(i.precio * i.cant)}</td></tr>`).join('') || '<tr><td colspan="3" class="muestra">Escanea o busca un producto</td></tr>';
+  calcularCambio();
+}
+$('carrito').onclick = e => {
+  const b = e.target.closest('button[data-d]'); if (!b) return;
+  const i = carrito[b.dataset.n], p = db.productos.find(x => x.id === i.id);
+  i.cant = Math.min(p.stock, Math.max(0, i.cant + +b.dataset.d));
+  carrito = carrito.filter(x => x.cant > 0); pintarCarrito();
+};
+$('carrito').onchange = e => {
+  const i = carrito[e.target.dataset.n]; if (!i) return;
+  const p = db.productos.find(x => x.id === i.id);
+  i.cant = Math.min(p.stock, Math.max(0, +e.target.value || 0));
+  carrito = carrito.filter(x => x.cant > 0); pintarCarrito();
+};
+
+const totalVenta = () => Math.round(carrito.reduce((s, i) => s + i.precio * i.cant, 0) * 100) / 100;
+
+// Calcula el cambio y qué billetes y monedas dar
+function calcularCambio() {
+  const total = totalVenta(), rec = +$('recibido').value || 0;
+  $('total').textContent = Q(total);
+  const cambio = Math.round((rec - total) * 100) / 100;
+  $('cambio').textContent = rec ? (cambio >= 0 ? Q(cambio) : 'Falta ' + Q(-cambio)) : 'Q 0.00';
+  $('cambio').style.color = cambio < 0 ? 'var(--acc)' : '';
+  let resto = Math.round(Math.max(0, cambio) * 100);
+  const piezas = [20000, 10000, 5000, 2000, 1000, 500, 100, 50, 25, 10, 5];
+  $('desglose').innerHTML = rec && cambio > 0 ? piezas.map(v => { const k = Math.floor(resto / v); resto -= k * v; return k ? `<span>${k} × Q${v >= 100 ? v / 100 : (v / 100).toFixed(2)}</span>` : ''; }).join('') : '';
+}
+$('recibido').oninput = calcularCambio;
+$('btn-vaciar').onclick = () => { carrito = []; $('recibido').value = ''; pintarCarrito(); };
+
+$('btn-cobrar').onclick = () => {
+  const total = totalVenta(), rec = +$('recibido').value || 0;
+  if (!carrito.length) return toast('No hay productos');
+  if (rec < total) return toast('El efectivo no alcanza');
+  carrito.forEach(i => { db.productos.find(p => p.id === i.id).stock -= i.cant; }); // descuenta inventario
+  db.ventas.push({id: Date.now(), cajaId: cajaAbierta().id, usuarioId: usuario.id, fecha: Date.now(), items: carrito.map(i => ({...i})), total, recibido: rec});
+  guardar(); toast(`Venta registrada. Cambio: ${Q(rec - total)}`);
+  carrito = []; $('recibido').value = ''; pintarCarrito();
+};
+
+function pintarVenta() {
+  const c = cajaAbierta();
+  $('abrir-caja').hidden = !!c; $('venta').hidden = !c; $('cierre').innerHTML = '';
+  if (c) pintarCarrito();
+}
+
+/* =========================================================
+   7. PRODUCTOS (solo el administrador puede editar)
+   ========================================================= */
+function limpiarForm() {
+  editando = null; $('titulo-form').textContent = 'Nuevo producto';
+  for (const k of ['codigo','nombre','precio','stock']) $('p-' + k).value = '';
+  $('p-unidad').value = 'unidad';
+}
+$('p-cancelar').onclick = limpiarForm;
+$('p-guardar').onclick = () => {
+  if (usuario.rol !== 'admin') return toast('Solo el administrador puede editar productos');
+  const datos = {codigo: $('p-codigo').value.trim(), nombre: $('p-nombre').value.trim(), precio: +$('p-precio').value, stock: +$('p-stock').value || 0, unidad: $('p-unidad').value};
+  if (!datos.nombre || !(datos.precio > 0)) return toast('Escribe la descripción y un precio');
+  if (datos.codigo && db.productos.some(p => p.codigo === datos.codigo && p.id !== editando)) return toast('Ese código ya existe');
+  if (editando) Object.assign(db.productos.find(p => p.id === editando), datos);
+  else db.productos.push({id: Date.now(), ...datos});
+  guardar(); toast('Producto guardado'); limpiarForm(); pintarProductos();
+};
+
+function pintarProductos() {
+  const admin = usuario.rol === 'admin';
+  $('p-permiso').textContent = admin ? '' : 'Estás como cajero: puedes ver el inventario pero no editarlo.';
+  const t = $('p-buscar').value.trim().toLowerCase();
+  const lista = db.productos.filter(p => !t || p.nombre.toLowerCase().includes(t) || p.codigo.includes(t));
+  $('lista-prod').innerHTML = lista.map(p => `<tr>
+    <td>${esc(p.nombre)}<br><small>${p.codigo ? esc(p.codigo) : 'sin código'} · ${esc(p.unidad)}</small></td>
+    <td class="n">${Q(p.precio)}</td>
+    <td class="n" style="${p.stock <= 5 ? 'color:var(--acc);font-weight:600' : ''}">${esc(p.stock)}</td>
+    <td class="n">${admin ? `<button data-e="${p.id}">Editar</button> <button data-b="${p.id}">Borrar</button>` : ''}</td></tr>`).join('');
+}
+$('p-buscar').oninput = pintarProductos;
+$('lista-prod').onclick = e => {
+  const ed = e.target.dataset.e, bo = e.target.dataset.b;
+  if (ed) {
+    const p = db.productos.find(x => x.id == ed); editando = p.id;
+    $('titulo-form').textContent = 'Editar producto';
+    for (const k of ['codigo','nombre','precio','stock','unidad']) $('p-' + k).value = p[k];
+    window.scrollTo({top: 0, behavior: 'smooth'});
+  }
+  if (bo) {
+    // Primer toque pide confirmación, el segundo borra
+    if (e.target.textContent !== '¿Seguro?') { e.target.textContent = '¿Seguro?'; return; }
+    db.productos = db.productos.filter(x => x.id != bo); guardar(); pintarProductos();
+  }
+};
+
+/* =========================================================
+   8. CAJAS Y REPORTES
+   ========================================================= */
+function pintarCajas() {
+  const hoy = new Date().toDateString();
+  const vHoy = db.ventas.filter(v => new Date(v.fecha).toDateString() === hoy);
+  const bajos = db.productos.filter(p => p.stock <= 5).length;
+  $('kpis').innerHTML = `
+    <div>Vendido hoy<b>${Q(vHoy.reduce((s, v) => s + v.total, 0))}</b></div>
+    <div>Ventas hoy<b>${vHoy.length}</b></div>
+    <div>Cajas abiertas<b>${db.cajas.filter(c => !c.cierre).length}</b></div>
+    <div>Existencias bajas<b style="color:var(--acc)">${bajos}</b></div>`;
+  $('lista-cajas').innerHTML = db.cajas.slice().reverse().map(c => {
+    const vs = db.ventas.filter(v => v.cajaId === c.id), vendido = vs.reduce((s, v) => s + v.total, 0);
+    const dif = c.cierre ? c.contado - (c.fondo + vendido) : null;
+    return `<tr><td>${esc(nombreDe(c.usuarioId))}</td><td>${hora(c.apertura)}</td><td>${c.cierre ? hora(c.cierre) : '<b>Abierta</b>'}</td>
+      <td class="n">${Q(c.fondo)}</td><td class="n">${vs.length}</td><td class="n">${Q(vendido)}</td>
+      <td class="n">${dif === null ? '—' : Q(dif)}</td></tr>`;
+  }).join('') || '<tr><td colspan="7" class="muestra">Aún no hay turnos</td></tr>';
+  $('lista-ventas').innerHTML = db.ventas.slice(-20).reverse().map(v => `<tr><td>${hora(v.fecha)}</td><td>${esc(nombreDe(v.usuarioId))}</td>
+    <td>${v.items.map(i => esc(i.cant + ' × ' + i.nombre)).join(', ')}</td><td class="n">${Q(v.total)}</td></tr>`).join('') || '<tr><td colspan="4" class="muestra">Aún no hay ventas</td></tr>';
+}
+$('btn-respaldo').onclick = async () => {
+  try { await navigator.clipboard.writeText(JSON.stringify(db)); toast('Respaldo copiado'); }
+  catch { toast('No se pudo copiar'); }
+};
+
+mostrar('login');
+}
+</script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('#fondo,#buscar,#recibido,#p-codigo,#p-nombre,#p-precio,#p-stock,#p-unidad,#p-buscar').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
